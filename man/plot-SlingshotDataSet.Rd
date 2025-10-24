@@ -27,8 +27,9 @@
 \item{x}{a \code{SlingshotDataSet} with results to be plotted.}
 
 \item{type}{character, the type of output to be plotted, can be one of
-\code{"lineages"}, \code{"curves"}, or \code{"both"} (by partial matching),
-see Details for more.}
+\code{"lineages"}, \code{"curves"}, \code{"both"}, \code{"residuals"},
+\code{"confidence"}, or \code{"weights"} (by partial matching), see
+Details for more.}
 
 \item{linInd}{integer, an index indicating which lineages should be plotted
 (default is to plot all lineages). If \code{col} is a vector, it will be
@@ -50,9 +51,12 @@ existing plot.}
 
 \item{lwd}{numeric, the line width, see \code{\link{par}}.}
 
-\item{col}{character or numeric, color(s) for lines, see \code{\link{par}}.}
+\item{col}{character or numeric, color(s) for lines or base colors used in
+diagnostic plots, see \code{\link{par}}.}
 
-\item{...}{additional parameters to be passed to \code{\link{lines}}.}
+\item{...}{additional parameters to be passed to \code{\link{lines}} when
+plotting geometric representations, or to \code{\link{plot}} when producing
+diagnostic displays.}
 }
 \value{
 returns \code{NULL}.
@@ -63,7 +67,10 @@ Tools for visualizing lineages inferred by \code{slingshot}.
 \details{
 If \code{type == 'lineages'}, straight line connectors between
   cluster centers will be plotted. If \code{type == 'curves'}, simultaneous
-  principal curves will be plotted.
+  principal curves will be plotted. When \code{type == 'residuals'},
+  \code{'confidence'}, or \code{'weights'}, diagnostic plots summarizing the
+  fitted residual distances, empirical confidence envelopes, or lineage
+  weights along pseudotime are drawn via \code{plotSlingshotDiagnostics}.
 
 When \code{type} is not specified, the function will first check the
   \code{curves} slot and plot the curves, if present. Otherwise,
@@ -75,6 +82,8 @@ rd <- slingshotExample$rd
 cl <- slingshotExample$cl
 pto <- slingshot(rd, cl, start.clus = "1")
 plot(SlingshotDataSet(pto), type = 'b')
+
+plot(SlingshotDataSet(pto), type = 'residuals')
 
 # add to existing plot
 sds <- as.SlingshotDataSet(pto)
