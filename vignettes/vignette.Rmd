@@ -314,6 +314,30 @@ plot(reducedDims(sce)$PCA, col = brewer.pal(9,'Set1')[sce$GMM], pch=16, asp = 1)
 lines(SlingshotDataSet(sce), lwd=2, type = 'lineages', col = 'black')
 ```
 
+## Diagnostic visualizations
+
+To help assess the quality of the fitted curves and lineage assignments,
+`slingshot` provides a collection of diagnostic plots. These can be accessed
+either through the dedicated \code{plotSlingshotDiagnostics} helper or directly
+via the \code{plot} method by specifying \code{type = "residuals"},
+\code{"confidence"}, or \code{"weights"}. Residual plots show the projection
+distance of each cell from its assigned curve, confidence plots summarize the
+distribution of these residuals across pseudotime using empirical envelopes, and
+weight plots display the lineage assignment weights along pseudotime.
+
+```{r plot_diagnostics_residuals, fig.width=6, fig.height=5}
+plot(SlingshotDataSet(sce), type = 'residuals')
+```
+
+```{r plot_diagnostics_confidence, fig.width=6, fig.height=5}
+plotSlingshotDiagnostics(SlingshotDataSet(sce), type = 'confidence', bins = 15,
+                        conf.levels = c(0.5, 0.9))
+```
+
+```{r plot_diagnostics_weights, fig.width=6, fig.height=5}
+plot(SlingshotDataSet(sce), type = 'weights', probabilities = TRUE)
+```
+
 # Downstream Analysis
 
 ## Identifying temporally dynamic genes

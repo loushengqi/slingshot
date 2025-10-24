@@ -6,8 +6,9 @@
 #'
 #' @param x a \code{SlingshotDataSet} with results to be plotted.
 #' @param type character, the type of output to be plotted, can be one of
-#'   \code{"lineages"}, \code{"curves"}, or \code{"both"} (by partial matching),
-#'   see Details for more.
+#'   \code{"lineages"}, \code{"curves"}, \code{"both"}, \code{"residuals"},
+#'   \code{"confidence"}, or \code{"weights"} (by partial matching), see
+#'   Details for more.
 #' @param linInd integer, an index indicating which lineages should be plotted
 #'   (default is to plot all lineages). If \code{col} is a vector, it will be
 #'   subsetted by \code{linInd}.
@@ -21,12 +22,17 @@
 #' @param cex numeric, amount by which points should be magnified, see
 #'   \code{\link{par}}.
 #' @param lwd numeric, the line width, see \code{\link{par}}.
-#' @param col character or numeric, color(s) for lines, see \code{\link{par}}.
-#' @param ... additional parameters to be passed to \code{\link{lines}}.
+#' @param col character or numeric, color(s) for plotted objects. When drawing
+#'   diagnostic panels, these supply the base colors for points or lines.
+#' @param ... additional parameters to be passed to \code{\link{lines}} when
+#'   drawing lineages and curves, or to \code{\link{plot}} when requesting
+#'   diagnostic displays.
 #'
 #' @details If \code{type == 'lineages'}, straight line connectors between
 #'   cluster centers will be plotted. If \code{type == 'curves'}, simultaneous
-#'   principal curves will be plotted.
+#'   principal curves will be plotted. Diagnostic types (\code{'residuals'},
+#'   \code{'confidence'}, and \code{'weights'}) produce pseudotime-based
+#'   summaries via \code{plotSlingshotDiagnostics}.
 #'
 #' @details When \code{type} is not specified, the function will first check the
 #'   \code{curves} slot and plot the curves, if present. Otherwise,
@@ -58,7 +64,9 @@ plot.SlingshotDataSet <- function(x, type = NULL,
                                   lwd = 2,
                                   col = 1,
                                   ...) {
-    col <- rep(col, length(slingLineages(x)))
+    diag.types <- c("residuals", "confidence", "weights")
+    base.types <- c("curves", "lineages", "both")
+    all.types <- c(base.types, diag.types)
     curves <- FALSE
     lineages <- FALSE
     if(is.null(type)){
@@ -70,12 +78,30 @@ plot.SlingshotDataSet <- function(x, type = NULL,
             stop('No lineages or curves detected.')
         }
     }else{
-        type <- c('curves','lineages','both')[pmatch(type,
-                                                c('curves','lineages','both'))]
+        type <- all.types[pmatch(type, all.types)]
         if(is.na(type)){
             stop('Unrecognized type argument.')
         }
     }
+    if(type %in% diag.types){
+        if(add){
+            warning("`add` is ignored for diagnostic plots.")
+        }
+        if(show.constraints){
+            warning("`show.constraints` is ignored for diagnostic plots.")
+        }
+        diag.args <- list(...)
+        diag.args <- c(list(x = x,
+                            type = type,
+                            linInd = linInd,
+                            col = col,
+                            lwd = lwd),
+                       diag.args)
+        do.call(plotSlingshotDiagnostics, diag.args)
+        return(invisible(NULL))
+    }
+
+    col <- rep(col, length(slingLineages(x)))
     
     if(type %in% c('lineages','both')){
         lineages <- TRUE
@@ -197,6 +223,328 @@ lines.SlingshotDataSet <- function(x,
                                    dims = seq_len(2),
                                    ...) {
     plot(x, type = type, add = TRUE, dims = dims, ...)
+    invisible(NULL)
+}
+
+#' @title Diagnostic plots for Slingshot fits
+#' @name plotSlingshotDiagnostics
+#'
+#' @description Visualization utilities for assessing Slingshot trajectory
+#'   inference results. Diagnostic plots summarize fitted residuals, empirical
+#'   confidence bands, or lineage assignment weights along pseudotime for each
+#'   lineage.
+#'
+#' @param x an object containing Slingshot output, such as a
+#'   \code{SlingshotDataSet}, \code{PseudotimeOrdering}, or compatible
+#'   \code{SingleCellExperiment}.
+#' @param type character, specifying which diagnostic to draw. Accepted values
+#'   are \code{"residuals"}, \code{"confidence"}, or \code{"weights"}.
+#' @param linInd integer vector specifying which lineages to include. Defaults
+#'   to all available lineages.
+#' @param smoothing logical, whether to overlay a smoothed trend line when
+#'   plotting residuals or weights.
+#' @param bins integer, number of pseudotime bins used to estimate confidence
+#'   intervals for residual distances.
+#' @param conf.levels numeric vector with values between 0 and 1 giving the
+#'   central coverage for the plotted confidence envelopes (for example,
+#'   \code{c(0.5, 0.95)}).
+#' @param fill character vector of colors used to shade confidence envelopes.
+#' @param col character vector giving base colors used for points.
+#' @param smooth.col character vector giving the color for trend lines or
+#'   median trajectories.
+#' @param lwd numeric, line width for smoothed trends or median trajectories.
+#' @param point.cex numeric, expansion factor for plotted points.
+#' @param probabilities logical, whether lineage weights should be rescaled to
+#'   sum to one across lineages before plotting.
+#' @param ... additional arguments passed to \code{plot} for each panel.
+#'
+#' @return Invisibly returns \code{NULL}.
+#'
+#' @examples
+#' data("slingshotExample")
+#' rd <- slingshotExample$rd
+#' cl <- slingshotExample$cl
+#' sds <- slingshot(rd, cl, start.clus = "1")
+#' sds <- SlingshotDataSet(sds)
+#' plotSlingshotDiagnostics(sds, type = "residuals")
+#'
+#' @export
+plotSlingshotDiagnostics <- function(x,
+                                     type = c("residuals", "confidence",
+                                              "weights"),
+                                     linInd = NULL,
+                                     smoothing = TRUE,
+                                     bins = 20,
+                                     conf.levels = c(0.5, 0.95),
+                                     fill = "steelblue",
+                                     col = "grey40",
+                                     smooth.col = "firebrick",
+                                     lwd = 2,
+                                     point.cex = 0.6,
+                                     probabilities = TRUE,
+                                     ...) {
+    type <- match.arg(type)
+    curves <- slingCurves(x)
+    if(length(curves) == 0){
+        stop('No curves detected.')
+    }
+    pst <- slingPseudotime(x, na = FALSE)
+    if(is.null(dim(pst)) || ncol(pst) == 0){
+        stop('No pseudotime values available for plotting.')
+    }
+    weights.raw <- slingCurveWeights(x, as.probs = FALSE)
+    weights.display <- slingCurveWeights(x, as.probs = probabilities)
+    weights.raw[is.na(weights.raw)] <- 0
+    weights.display[!is.finite(weights.display)] <- 0
+    if(is.null(linInd)){
+        linInd <- seq_len(ncol(pst))
+    }else{
+        linInd <- as.integer(linInd)
+        if(!all(linInd %in% seq_len(ncol(pst)))){
+            valid <- linInd[linInd %in% seq_len(ncol(pst))]
+            if(length(valid) == 0){
+                stop('None of the provided lineage indices (linInd) were found.')
+            }
+            message('Unrecognized lineage indices (linInd): ',
+                    paste(setdiff(linInd, valid), collapse = ', '))
+            linInd <- valid
+        }
+    }
+    lineage.names <- colnames(pst)
+    if(is.null(lineage.names)){
+        lineage.names <- paste0('Lineage ', seq_len(ncol(pst)))
+    }
+    dist.mat <- vapply(curves, function(pc){
+        if(!is.null(pc$dist_ind)){
+            return(as.numeric(pc$dist_ind))
+        }
+        if(!is.null(pc$distances)){
+            return(as.numeric(pc$distances))
+        }
+        if(!is.null(pc$dist)){
+            return(as.numeric(pc$dist))
+        }
+        rep(NA_real_, length(pc$lambda))
+    }, numeric(nrow(pst)))
+    rownames(dist.mat) <- rownames(pst)
+    colnames(dist.mat) <- names(curves)
+    dots <- list(...)
+    layout_for <- function(k){
+        if(k <= 1){
+            return(c(1, 1))
+        }
+        nr <- floor(sqrt(k))
+        nc <- ceiling(k / nr)
+        while(nr * nc < k){
+            nr <- nr + 1
+            nc <- ceiling(k / nr)
+        }
+        c(nr, nc)
+    }
+    panel.layout <- layout_for(length(linInd))
+    op <- graphics::par(no.readonly = TRUE)
+    on.exit(graphics::par(op))
+    graphics::par(mfrow = panel.layout)
+    col <- rep(col, length.out = length(linInd))
+    smooth.col <- rep(smooth.col, length.out = length(linInd))
+    fill <- rep(fill, length.out = max(1, length(conf.levels)))
+    show_message_panel <- function(main.label, msg){
+        graphics::plot.new()
+        graphics::title(main = main.label)
+        graphics::text(0.5, 0.5, labels = msg)
+    }
+    for(ii in seq_along(linInd)){
+        lin <- linInd[ii]
+        name <- lineage.names[lin]
+        idx <- weights.raw[, lin] > 0 &
+            !is.na(pst[, lin]) &
+            !is.na(dist.mat[, lin])
+        if(type == "residuals"){
+            if(sum(idx, na.rm = TRUE) < 2){
+                show_message_panel(name, 'Insufficient data to plot residuals.')
+                next
+            }
+            xvals <- pst[idx, lin]
+            yvals <- dist.mat[idx, lin]
+            plot.args <- c(list(x = xvals,
+                                y = yvals),
+                           dots)
+            if(is.null(plot.args$xlab)){
+                plot.args$xlab <- 'Pseudotime'
+            }
+            if(is.null(plot.args$ylab)){
+                plot.args$ylab <- 'Residual distance'
+            }
+            if(is.null(plot.args$main)){
+                plot.args$main <- name
+            }
+            if(is.null(plot.args$col)){
+                plot.args$col <- col[ii]
+            }
+            if(is.null(plot.args$pch)){
+                plot.args$pch <- 16
+            }
+            if(is.null(plot.args$cex)){
+                plot.args$cex <- point.cex
+            }
+            do.call(graphics::plot, plot.args)
+            if(isTRUE(smoothing) && length(unique(xvals)) > 1){
+                sm <- stats::lowess(xvals, yvals)
+                graphics::lines(sm, col = smooth.col[ii], lwd = lwd)
+            }
+            next
+        }
+        if(type == "weights"){
+            idx.w <- weights.display[, lin] > 0 & !is.na(pst[, lin])
+            if(sum(idx.w, na.rm = TRUE) < 2){
+                show_message_panel(name, 'Insufficient data to plot weights.')
+                next
+            }
+            xvals <- pst[idx.w, lin]
+            yvals <- weights.display[idx.w, lin]
+            plot.args <- c(list(x = xvals,
+                                y = yvals),
+                           dots)
+            if(is.null(plot.args$xlab)){
+                plot.args$xlab <- 'Pseudotime'
+            }
+            if(is.null(plot.args$ylab)){
+                plot.args$ylab <- 'Lineage weight'
+            }
+            if(is.null(plot.args$main)){
+                plot.args$main <- name
+            }
+            if(is.null(plot.args$col)){
+                plot.args$col <- col[ii]
+            }
+            if(is.null(plot.args$pch)){
+                plot.args$pch <- 16
+            }
+            if(is.null(plot.args$cex)){
+                plot.args$cex <- point.cex
+            }
+            if(is.null(plot.args$ylim)){
+                if(isTRUE(probabilities)){
+                    plot.args$ylim <- c(0, 1)
+                }else{
+                    plot.args$ylim <- range(yvals, na.rm = TRUE)
+                }
+            }
+            do.call(graphics::plot, plot.args)
+            graphics::abline(h = c(0, 1), col = grDevices::adjustcolor('grey60',
+                                                                        alpha.f = 0.5),
+                             lty = 3)
+            if(isTRUE(smoothing) && length(unique(xvals)) > 1){
+                sm <- stats::lowess(xvals, yvals)
+                graphics::lines(sm, col = smooth.col[ii], lwd = lwd)
+            }
+            next
+        }
+        # confidence intervals
+        if(sum(idx, na.rm = TRUE) < 5){
+            show_message_panel(name, 'Insufficient data to plot confidence.')
+            next
+        }
+        lambda <- pst[idx, lin]
+        resid <- dist.mat[idx, lin]
+        if(length(unique(lambda)) < 2){
+            show_message_panel(name, 'Pseudotime range too small for confidence plot.')
+            next
+        }
+        bins <- max(1L, as.integer(bins))
+        breaks <- seq(min(lambda, na.rm = TRUE),
+                      max(lambda, na.rm = TRUE),
+                      length.out = bins + 1)
+        if(length(unique(breaks)) < 2){
+            show_message_panel(name, 'Unable to determine pseudotime bins.')
+            next
+        }
+        bin.id <- cut(lambda, breaks = breaks, include.lowest = TRUE, labels = FALSE)
+        valid <- !is.na(bin.id)
+        if(!any(valid)){
+            show_message_panel(name, 'Unable to determine pseudotime bins.')
+            next
+        }
+        split.idx <- split(seq_along(resid[valid]), bin.id[valid])
+        centers <- vapply(split.idx, function(i){
+            mean(lambda[valid][i], na.rm = TRUE)
+        }, numeric(1))
+        med <- vapply(split.idx, function(i){
+            stats::median(resid[valid][i], na.rm = TRUE)
+        }, numeric(1))
+        conf.levels <- sort(unique(conf.levels[conf.levels > 0 & conf.levels < 1]),
+                            decreasing = TRUE)
+        quantiles <- vector("list", length(conf.levels))
+        bin.mask <- !is.na(centers) & !is.na(med)
+        if(length(conf.levels) > 0){
+            for(jj in seq_along(conf.levels)){
+                level <- conf.levels[jj]
+                lower.p <- (1 - level) / 2
+                upper.p <- 1 - lower.p
+                q.lower <- vapply(split.idx, function(i){
+                    stats::quantile(resid[valid][i], probs = lower.p,
+                                     na.rm = TRUE, type = 7)
+                }, numeric(1))
+                q.upper <- vapply(split.idx, function(i){
+                    stats::quantile(resid[valid][i], probs = upper.p,
+                                     na.rm = TRUE, type = 7)
+                }, numeric(1))
+                quantiles[[jj]] <- rbind(lower = q.lower, upper = q.upper)
+                bin.mask <- bin.mask & !is.na(q.lower) & !is.na(q.upper)
+            }
+        }
+        if(!any(bin.mask)){
+            show_message_panel(name, 'Insufficient data to estimate confidence.')
+            next
+        }
+        centers <- centers[bin.mask]
+        med <- med[bin.mask]
+        if(length(quantiles) > 0){
+            quantiles <- lapply(quantiles, function(q){
+                q[, bin.mask, drop = FALSE]
+            })
+        }
+        if(length(centers) < 2){
+            show_message_panel(name, 'Insufficient data to plot confidence.')
+            next
+        }
+        plot.args <- c(list(x = centers,
+                            y = med,
+                            type = 'n'),
+                       dots)
+        if(is.null(plot.args$xlab)){
+            plot.args$xlab <- 'Pseudotime'
+        }
+        if(is.null(plot.args$ylab)){
+            plot.args$ylab <- 'Residual distance'
+        }
+        if(is.null(plot.args$main)){
+            plot.args$main <- name
+        }
+        if(is.null(plot.args$xlim)){
+            plot.args$xlim <- range(centers, na.rm = TRUE)
+        }
+        y.range <- med
+        if(length(quantiles) > 0){
+            y.range <- c(y.range, unlist(quantiles, use.names = FALSE))
+        }
+        if(is.null(plot.args$ylim)){
+            plot.args$ylim <- range(y.range, na.rm = TRUE)
+        }
+        do.call(graphics::plot, plot.args)
+        if(length(quantiles) > 0){
+            alpha.seq <- seq(0.6, 0.2, length.out = length(quantiles))
+            for(jj in seq_along(quantiles)){
+                q <- quantiles[[jj]]
+                graphics::polygon(x = c(centers, rev(centers)),
+                                  y = c(q["upper", ], rev(q["lower", ])),
+                                  border = NA,
+                                  col = grDevices::adjustcolor(fill[jj],
+                                                               alpha.f = alpha.seq[jj]))
+            }
+        }
+        graphics::lines(centers, med, col = smooth.col[ii], lwd = lwd)
+    }
     invisible(NULL)
 }
 
